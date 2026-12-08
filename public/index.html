@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lịch thủ thuật theo khoa</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.min.js"></script>
+<style>
+:root{--navy:#0f2a4a;--blue:#1e6fd9;--bg:#f5f8fc;--line:#e3e9f1;--ok:#1e6fd9;--mv:#e8a317;--ast:#14a38b;--bad:#d64545}
+[hidden]{display:none!important}*{box-sizing:border-box;margin:0}body{font:14px system-ui,Segoe UI,sans-serif;background:var(--bg);color:#1c2b3a}
+#login{display:grid;place-items:center;height:100vh}.box{background:#fff;padding:32px;border-radius:12px;width:340px}
+.box h1{color:var(--navy);font-size:20px;margin-bottom:16px}
+input,select,button{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.box input{width:100%;margin-bottom:10px}button{cursor:pointer}.pri{background:var(--blue);color:#fff;border:0}.dng{color:var(--bad)}
+#app{display:grid;grid-template-columns:210px 1fr;grid-template-rows:56px 1fr;height:100vh}
+aside{grid-row:1/3;background:var(--navy);color:#cfe0f5;padding:18px 10px}aside b{display:block;color:#fff;padding:0 10px 14px;font-size:16px}
+aside a{display:block;padding:10px;border-radius:8px;cursor:pointer;margin-bottom:2px}aside a.on,aside a:hover{background:#1b4272;color:#fff}
+header{background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 20px}header h2{font-size:16px;color:var(--navy);flex:1}
+main{padding:20px;overflow:auto}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+.st{background:#fff;border-radius:10px;padding:14px}.st span{color:#6b7c8f;font-size:12px}.st b{display:block;font-size:24px;color:var(--navy)}
+.card{background:#fff;border-radius:10px;padding:16px;margin-bottom:16px}.card h3{font-size:14px;color:var(--navy);margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid var(--line);font-size:13px}th{color:#6b7c8f;font-weight:600}
+.tag{padding:2px 8px;border-radius:99px;font-size:11px;color:#fff}.ok{background:var(--ok)}.mv{background:var(--mv)}.nx{background:#8a97a6}.lk{background:var(--bad)}
+.tl{overflow-x:auto}.tr{display:flex;align-items:center;height:34px;border-bottom:1px solid var(--line)}.tn{width:150px;flex:none;font-size:12px;white-space:nowrap;overflow:hidden}
+.tk{position:relative;flex:1;min-width:1500px;height:26px}.bl{position:absolute;top:2px;height:22px;border-radius:5px;color:#fff;font-size:11px;padding:3px 5px;overflow:hidden;white-space:nowrap;cursor:pointer}
+.gap{position:absolute;top:0;height:100%;background:#eef2f7}
+</style></head><body>
+<div id="login"><form class="box" onsubmit="login(event)"><h1>Lịch thủ thuật theo khoa</h1>
+<input id="u" placeholder="Tên đăng nhập" required><input id="p" type="password" placeholder="Mật khẩu" required>
+<button class="pri" style="width:100%">Đăng nhập</button><p id="err" class="dng" style="margin-top:8px"></p>
+</form></div>
+<div id="app" hidden><aside><b>🏥 Lịch thủ thuật</b><nav id="nav"></nav></aside><header><h2 id="ttl"></h2><span id="dt"></span><span id="usr"></span><button onclick="location.reload()">Đăng xuất</button></header><main id="main"></main></div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fm=m=>String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0'),tm=t=>{const[a,b]=t.split(':');return a*60+ +b},uid=()=>Date.now()+Math.random();
+const iso=d=>d.toISOString().slice(0,10),nextDay=s=>{const d=new Date(s);d.setDate(d.getDate()+1);return iso(d)};
+addEventListener('unhandledrejection',e=>e.preventDefault());
+let db={depts:[],users:[],log:[]},S={user:null,admin:false,did:null,view:'overview',date:iso(new Date()),token:null},ACT='';
+const api=async(m,u,b)=>{const r=await fetch('/api'+u,{method:m,headers:{'Content-Type':'application/json',...(S.token&&{Authorization:'Bearer '+S.token})},body:b&&JSON.stringify(b)});
+ const j=await r.json().catch(()=>({}));if(r.status===401&&S.token){alert(j.error);location.reload()}if(!r.ok){alert(j.error||'Lỗi máy chủ');throw 0}return j};
+const D=()=>db.depts.find(d=>d.id===S.did),log=a=>{ACT=a};
+function save(){const d=D();if(!d)return;const a=ACT;ACT='';api('PUT','/depts/'+d.id+'/data',{data:{shifts:d.shifts,procs:d.procs,staff:d.staff,patients:d.patients,sched:d.sched},action:a}).catch(()=>{})}
+async function loadAll(){db.depts=(await api('GET','/depts')).map(x=>({...x.data,id:x.id,code:x.code,name:x.name}));if(S.admin)db.users=await api('GET','/users');db.log=await api('GET','/audit')}
+async function login(e){e.preventDefault();const er=$('err');er.textContent='';
+ try{const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('u').value.trim(),password:$('p').value})}),j=await r.json();
+  if(!r.ok)return er.textContent=j.error||'Đăng nhập thất bại';
+  S.token=j.token;S.user=j.username;S.admin=j.role==='admin';await loadAll();S.did=S.admin?null:j.deptId;S.view=S.admin?'depts':'overview';
+  $('login').hidden=true;$('app').hidden=false;render()}
+ catch(x){er.textContent=location.protocol==='file:'?'Bạn đang mở file trực tiếp. Hãy mở trang qua địa chỉ máy chủ (http://localhost:3000 hoặc link đã đưa lên mạng).':'Không kết nối được máy chủ hoặc máy chủ báo lỗi. Thử lại sau ít phút.'}}
+if(location.protocol==='file:')addEventListener('DOMContentLoaded',()=>{$('err').textContent='Trang này cần máy chủ: hãy mở qua http://localhost:3000 hoặc link đã đưa lên mạng, không mở trực tiếp file.'});
+const NAV={dept:[['overview','Tổng quan'],['patients','Bệnh nhân'],['staff','Nhân viên'],['procs','Thủ thuật'],['sched','Lịch trình'],['report','Báo cáo']],admin:[['depts','Khoa'],['accts','Tài khoản'],['astaff','Nhân viên'],['backup','Sao lưu']]};
+function go(v){S.view=v;render();if(v==='overview'||v==='backup')api('GET','/audit').then(r=>{db.log=r;render()})}
+function render(){
+ $('nav').innerHTML=NAV[S.admin?'admin':'dept'].map(([k,l])=>`<a class="${S.view===k?'on':''}" onclick="go('${k}')">${l}</a>`).join('');
+ $('usr').textContent='👤 '+S.user;
+ if(S.admin){$('ttl').textContent='Quản trị hệ thống';$('dt').innerHTML='';$('main').innerHTML=V[S.view]();return}
+ $('ttl').textContent=D().name;$('dt').innerHTML=`Ngày làm việc <input type="date" value="${S.date}" onchange="S.date=this.value;render()">`;
+ $('main').innerHTML=stats()+V[S.view]()}
+const items=()=>(D().sched[S.date]||[]),pts=()=>D().patients.filter(p=>p.date===S.date);
+function stats(){const it=items(),n=D().patients.filter(p=>p.date===S.date).length,mv=it.filter(i=>i.s!==i.req).length,cr=D().patients.filter(p=>p.date===S.date&&p.carry).length;
+ return`<div class="stats">${[['Bệnh nhân',n],['Đã xếp',it.length],['Đổi giờ',mv],['Dời sang ngày mai',D().patients.filter(p=>p.date===nextDay(S.date)&&p.carry).length],['Nhân viên',D().staff.length],['Thủ thuật',D().procs.length]].map(([l,v])=>`<div class="st"><span>${l}</span><b>${v}</b></div>`).join('')}</div>`}
+// ===== thuật toán =====
+const busy=(its,n,a,b)=>its.some(i=>(i.staff===n&&i.s<b&&i.e0>a)||(i.assist===n&&i.as<b&&i.e>a));
+const load=(its,n)=>its.reduce((t,i)=>t+(i.staff===n?i.e0-i.s:0)+(i.assist===n?i.e-i.as:0),0);
+function tryAt(d,its,pr,s,sn,skip){its=its.filter(i=>i!==skip);
+ if(!d.shifts.some(([a,b])=>s>=a&&s+pr.dur<=b))return null;
+ if(pr.cap&&its.filter(i=>i.proc===pr.name&&i.s<s+pr.dur&&i.e>s).length>=pr.cap)return null;
+ let e0=s+pr.dur,as=0,ass='';
+ if(pr.free){const m=s+pr.dur-pr.free,a=d.staff.filter(x=>x.name!==sn&&!busy(its,x.name,m,s+pr.dur)).sort((x,y)=>load(its,x.name)-load(its,y.name))[0];if(a){e0=m;as=m;ass=a.name}}
+ if(busy(its,sn,s,e0))return null;
+ return{proc:pr.name,staff:sn,assist:ass,s,e0,e:s+pr.dur,as}}
+function place(d,its,p){const pr=d.procs.find(x=>x.name===p.proc);if(!pr)return null;
+ const c=d.staff.filter(s=>s.procs.includes(p.proc)).sort((a,b)=>(b.name===p.staff)-(a.name===p.staff)||load(its,a.name)-load(its,b.name));
+ for(let s=tm(p.time);s<=1110;s+=5)for(const x of c){const r=tryAt(d,its,pr,s,x.name);if(r)return{...r,pid:p.id,patient:p.name,req:tm(p.time)}}return null}
+function auto(){const d=D(),its=[];d.patients.filter(p=>p.date===S.date).sort((a,b)=>tm(a.time)-tm(b.time)).forEach(p=>{
+  const r=place(d,its,p);if(r){its.push(r);p.carry=false}else{p.date=nextDay(S.date);p.carry=true}});
+ d.sched[S.date]=its;log('Sắp xếp tự động '+S.date);save();render()}
+// ===== trang khoa =====
+const V={};
+V.overview=()=>`<div class="card"><h3>Thao tác nhanh</h3><button class="pri" onclick="auto()">Sắp xếp tự động ngày ${S.date}</button></div>
+<div class="card"><h3>Nhật ký thay đổi</h3><table>${db.log.filter(l=>l.d===D().code).slice(0,10).map(l=>`<tr><td>${esc(l.t)}</td><td>${esc(l.u)}</td><td>${esc(l.a)}</td></tr>`).join('')||'<tr><td>Chưa có</td></tr>'}</table></div>`;
+V.patients=()=>{const d=D();return`<div class="card"><h3>Thêm bệnh nhân</h3><div class="row"><input id="pn" placeholder="Họ tên"><input id="pt" type="time" value="08:00">
+<select id="pp">${d.procs.map(p=>`<option>${esc(p.name)}</option>`).join('')}</select>
+<select id="ps"><option value="">Nhân viên: bất kỳ</option>${d.staff.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select>
+<button class="pri" onclick="addP()">Thêm</button><button onclick="auto()">Sắp xếp tự động</button></div></div>
+<div class="card"><table><tr><th>Họ tên</th><th>Giờ yêu cầu</th><th>Thủ thuật</th><th>Ưu tiên NV</th><th></th></tr>${pts().map(p=>`<tr><td>${esc(p.name)} ${p.carry?'<span class="tag mv">Dời từ hôm trước</span>':''}</td><td>${p.time}</td><td>${esc(p.proc)}</td><td>${esc(p.staff)}</td><td><button class="dng" onclick="delP(${p.id})">Xóa</button></td></tr>`).join('')}</table></div>`};
+function addP(){const n=$('pn').value.trim();if(!n)return alert('Nhập họ tên');D().patients.push({id:uid(),name:n,date:S.date,time:$('pt').value,proc:$('pp').value,staff:$('ps').value});log('Thêm BN '+n);save();render()}
+function delP(id){const d=D();d.patients=d.patients.filter(p=>p.id!==id);if(d.sched[S.date])d.sched[S.date]=d.sched[S.date].filter(i=>i.pid!==id);log('Xóa bệnh nhân');save();render()}
+const staffCardOld=d=>`<div class="card"><h3>Thêm nhân viên</h3><div class="row"><input id="sn" placeholder="Họ tên"><input id="st" placeholder="Chức danh">
+<select id="sp" multiple size="4">${d.procs.map(p=>`<option>${esc(p.name)}</option>`).join('')}</select><button class="pri" onclick="addS()">Thêm</button></div><small>Giữ Ctrl để chọn nhiều thủ thuật</small></div>
+<div class="card"><table><tr><th>Họ tên</th><th>Chức danh</th><th>Thủ thuật</th><th></th></tr>${d.staff.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.title)}</td><td>${esc(s.procs.join(', '))}</td><td><button class="dng" onclick="delS(${s.id})">Xóa</button></td></tr>`).join('')}</table></div>`;
+const pf=i=>{const n=D().procs[i].name;S.fp=S.fp===n?'':n;render()};
+const staffCard=d=>{const its=items(),tot=d.shifts.reduce((t,[a,b])=>t+b-a,0),fp=S.fp||'',q=(S.fq||'').toLowerCase(),L=d.staff.filter(s=>(!fp||s.procs.includes(fp))&&s.name.toLowerCase().includes(q)),n=t=>d.staff.filter(s=>s.title===t).length;
+ return`<div class="card"><h3>Đội ngũ: ${d.staff.length} người · Bác sĩ ${n('Bác sĩ')} · Điều dưỡng ${n('Điều dưỡng')} · Khác ${d.staff.length-n('Bác sĩ')-n('Điều dưỡng')}</h3>
+ <div class="row">Lọc theo thủ thuật: ${d.procs.map((p,i)=>`<span class="tag ${fp===p.name?'ok':'nx'}" style="cursor:pointer" onclick="pf(${i})">${esc(p.name)} · ${d.staff.filter(s=>s.procs.includes(p.name)).length}</span>`).join('')}</div>
+ <div class="row"><input placeholder="Tìm tên rồi nhấn Enter" value="${esc(S.fq||'')}" onchange="S.fq=this.value;render()"><small>Khối lượng việc tính cho ngày ${S.date}</small></div>
+ <table><tr><th>Họ tên</th><th>Chức danh</th><th>Thủ thuật</th><th>Số ca</th><th>Khối lượng</th><th></th></tr>${L.map(s=>{const pc=Math.min(100,Math.round(load(its,s.name)/tot*100)),c=its.filter(i=>i.staff===s.name||i.assist===s.name).length;
+  return`<tr><td>${esc(s.name)}</td><td>${esc(s.title)}</td><td>${s.procs.map(p=>`<span class="tag nx" style="margin:1px">${esc(p)}</span>`).join('')}</td><td>${c}</td><td><div style="background:#e3e9f1;border-radius:9px;height:8px;width:110px"><div style="height:8px;border-radius:9px;background:var(--blue);width:${pc}%"></div></div>${pc}%</td><td><button class="dng" onclick="delS(${s.id})">Xóa</button></td></tr>`}).join('')||'<tr><td>Không có nhân viên phù hợp</td></tr>'}</table></div>`+staffCardOld(d).split('<div class="card"><table>')[0]};
+V.staff=()=>staffCard(D());
+function addS(){const n=$('sn').value.trim(),p=[...$('sp').selectedOptions].map(o=>o.value);if(!n||!p.length)return alert('Nhập tên và chọn thủ thuật');
+ if(D().staff.some(s=>s.name.toLowerCase()===n.toLowerCase()))return alert('Tên nhân viên đã tồn tại');D().staff.push({id:uid(),name:n,title:$('st').value,procs:p});log('Thêm NV '+n);save();render()}
+function delS(id){if(!confirm('Xóa nhân viên này?'))return;D().staff=D().staff.filter(s=>s.id!==id);log('Xóa nhân viên');save();render()}
+V.procs=()=>`<div class="card"><h3>Thêm thủ thuật</h3><div class="row"><input id="xn" placeholder="Tên"><input id="xd" type="number" placeholder="Tổng phút"><input id="xf" type="number" placeholder="Phút chuyển cho BN khác (cần người phụ)"><input id="xc" type="number" placeholder="Số máy (nếu giới hạn)"><button class="pri" onclick="addX()">Thêm</button></div></div>
+<div class="card"><table><tr><th>Tên</th><th>Tổng phút</th><th>Người phụ</th><th>Số máy</th><th></th></tr>${D().procs.map((p,i)=>`<tr><td>${esc(p.name)}</td><td>${p.dur}</td><td>${p.free?'Có – '+p.free+' phút NV chính rảnh':'Không'}</td><td>${p.cap||'-'}</td><td><button class="dng" onclick="delX(${i})">Xóa</button></td></tr>`).join('')}</table></div>`;
+function addX(){const n=$('xn').value.trim(),dur=+$('xd').value;if(!n||dur<=0||D().procs.some(p=>p.name===n))return alert('Tên trống/trùng hoặc thời gian không hợp lệ');
+ D().procs.push({name:n,dur,free:+$('xf').value||0,cap:+$('xc').value||0});log('Thêm thủ thuật '+n);save();render()}
+function delX(i){if(confirm('Xóa thủ thuật?')){D().procs.splice(i,1);save();render()}}
+V.sched=()=>{const d=D(),its=items(),W=1110-450,pc=m=>(m-450)/W*100;
+ const gaps=[[450,d.shifts[0][0]],...d.shifts.slice(1).map((s,i)=>[d.shifts[i][1],s[0]]),[d.shifts.at(-1)[1],1110]].filter(g=>g[1]>g[0]).map(g=>`<div class="gap" style="left:${pc(g[0])}%;width:${pc(g[1])-pc(g[0])}%"></div>`).join('');
+ const hdr=[8,10,12,14,16,18].map(h=>`<span style="position:absolute;left:${pc(h*60)}%;font-size:11px;color:#6b7c8f">${h}h</span>`).join('');
+ const rows=d.staff.map(s=>{const b=its.map((i,k)=>(i.staff===s.name?`<div class="bl" title="${esc(i.patient)} · ${esc(i.proc)}" onclick="edit(${k})" style="left:${pc(i.s)}%;width:${pc(i.e0)-pc(i.s)}%;background:var(${i.s===i.req?'--ok':'--mv'})">${esc(i.patient)}</div>`:'')+(i.assist===s.name?`<div class="bl" title="Phụ: ${esc(i.patient)}" style="left:${pc(i.as)}%;width:${pc(i.e)-pc(i.as)}%;background:var(--ast)">phụ</div>`:'')).join('');
+  return`<div class="tr"><div class="tn">${esc(s.name)}</div><div class="tk">${gaps}${b}</div></div>`}).join('');
+ return`<div class="card"><div class="row"><button class="pri" onclick="auto()">Sắp xếp tự động</button><button onclick="demo()">Nạp bệnh nhân mẫu</button><span><span class="tag ok">đúng giờ</span> <span class="tag mv">đổi giờ</span> <span class="tag" style="background:var(--ast)">người phụ</span></span></div>
+ <div class="tl"><div class="tr"><div class="tn"></div><div class="tk">${hdr}</div></div>${rows}</div></div>
+ <div class="card"><table><tr><th>Giờ</th><th>Yêu cầu</th><th>Bệnh nhân</th><th>Thủ thuật</th><th>NV chính</th><th>Người phụ</th><th>Trạng thái</th><th></th></tr>${[...its].map((i,k)=>[i,k]).sort((a,b)=>a[0].s-b[0].s).map(([i,k])=>`<tr><td>${fm(i.s)}–${fm(i.e)}</td><td>${fm(i.req)}</td><td>${esc(i.patient)}</td><td>${esc(i.proc)}</td><td>${esc(i.staff)}</td><td>${esc(i.assist)||'-'}</td><td>${i.s===i.req?'<span class="tag ok">Đúng giờ</span>':'<span class="tag mv">Đề xuất '+fm(i.s)+'</span>'}</td><td><button onclick="edit(${k})">Sửa</button></td></tr>`).join('')}</table>
+ ${!its.length?'<p style="margin-top:8px">'+(pts().length?'Chưa xếp lịch cho ngày này — bấm "Sắp xếp tự động".':'Chưa có bệnh nhân ngày này — thêm ở mục Bệnh nhân hoặc bấm "Nạp bệnh nhân mẫu".')+'</p>':''}</div>`};
+function demo(){const d=D();if(!d.procs.length)return alert('Khoa chưa có thủ thuật');for(let i=1;i<=18;i++)d.patients.push({id:uid(),name:'BN mẫu '+i,date:S.date,time:fm(450+(i*7%9)*15),proc:d.procs[i%d.procs.length].name,staff:''});log('Nạp bệnh nhân mẫu');auto()}
+function edit(k){const d=D(),its=items(),i=its[k],t=prompt('Giờ bắt đầu mới (HH:MM):',fm(i.s));if(!t)return;
+ const n=prompt('Nhân viên:',i.staff);if(!n)return;const st=d.staff.find(s=>s.name===n),pr=d.procs.find(p=>p.name===i.proc);
+ if(!st||!st.procs.includes(i.proc))return alert('Nhân viên không có chuyên môn thủ thuật này');
+ const r=tryAt(d,its,pr,tm(t),n,i);if(!r)return alert('Không hợp lệ: trùng lịch, ngoài ca làm hoặc hết máy');
+ its[k]={...i,...r};log(`Sửa lịch ${i.patient}: ${fm(i.s)}→${t}, ${i.staff}→${n}`);save();render()}
+V.report=()=>{const d=D();return`<div class="card"><h3>Bộ lọc</h3><div class="row"><select id="fp"><option value="">Tất cả thủ thuật</option>${d.procs.map(p=>`<option>${esc(p.name)}</option>`).join('')}</select>
+<select id="fs"><option value="">Tất cả nhân viên</option>${d.staff.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select><button class="pri" onclick="xl()">Xuất Excel (mỗi thủ thuật 1 sheet)</button></div></div>`};
+function xl(){const f=$('fp').value,g=$('fs').value,its=items().filter(i=>(!f||i.proc===f)&&(!g||i.staff===g||i.assist===g));if(!its.length)return alert('Không có dữ liệu');
+ const wb=XLSX.utils.book_new(),by={};its.forEach(i=>(by[i.proc]=by[i.proc]||[]).push(i));
+ Object.entries(by).forEach(([p,a])=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([[D().name+' – '+p+' – '+S.date],['Giờ','Bệnh nhân','NV chính','Người phụ','Ghi chú'],...a.sort((x,y)=>x.s-y.s).map(i=>[fm(i.s)+'-'+fm(i.e),i.patient,i.staff,i.assist,i.s===i.req?'':'Đổi giờ (yêu cầu '+fm(i.req)+')'])]),p.replace(/[:\\\/?*\[\]]/g,'').slice(0,31)));
+ XLSX.writeFile(wb,`${D().code}_${S.date}.xlsx`);log('Xuất Excel')}
+// ===== quản trị (gọi API) =====
+const refresh=async()=>{await loadAll();render()};
+V.depts=()=>`<div class="card"><h3>Tạo khoa</h3><div class="row"><input id="dc" placeholder="Mã khoa (duy nhất)"><input id="dn" placeholder="Tên khoa"><button class="pri" onclick="addD()">Tạo khoa</button></div><small>Sau khi tạo, vào mục Nhân viên để thiết lập; khoa tự có ca 7:30–12:00 và 13:30–17:00.</small></div>
+<div class="card"><table><tr><th>Mã</th><th>Tên</th><th>NV</th><th>Thủ thuật</th><th>BN</th><th></th></tr>${db.depts.map(d=>`<tr><td>${esc(d.code)}</td><td>${esc(d.name)}</td><td>${d.staff.length}</td><td>${d.procs.length}</td><td>${d.patients.length}</td><td><button onclick="editD(${d.id})">Sửa</button> <button class="dng" onclick="delD(${d.id})">Xóa</button></td></tr>`).join('')}</table></div>`;
+const addD=()=>api('POST','/depts',{code:$('dc').value,name:$('dn').value}).then(refresh);
+function editD(id){const d=db.depts.find(x=>x.id===id),n=prompt('Tên khoa:',d.name);if(n)api('PATCH','/depts/'+id,{name:n}).then(refresh)}
+function delD(id){const d=db.depts.find(x=>x.id===id),c=prompt(`Xóa khoa sẽ xóa toàn bộ nhân viên, bệnh nhân, lịch và tài khoản.\nGõ mã khoa "${d.code}" để xác nhận:`);if(c!==null)api('DELETE','/depts/'+id,{confirm:c}).then(refresh)}
+V.accts=()=>`<div class="card"><h3>Tạo tài khoản</h3><div class="row"><select id="ad">${db.depts.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select><input id="au" placeholder="Tên đăng nhập"><input id="ap" type="password" placeholder="Mật khẩu (≥ 8 ký tự)"><button class="pri" onclick="addA()">Tạo</button></div></div>
+<div class="card"><table><tr><th>Khoa</th><th>Tài khoản</th><th>Trạng thái</th><th></th></tr>${db.users.map(a=>`<tr><td>${esc(a.dept_code)}</td><td>${esc(a.username)}</td><td>${a.locked?'<span class="tag lk">Đã khóa</span>':'<span class="tag ok">Hoạt động</span>'}</td><td><button onclick="lockA(${a.id})">${a.locked?'Mở khóa':'Khóa'}</button> <button class="dng" onclick="delA(${a.id})">Xóa</button></td></tr>`).join('')}</table></div>`;
+const addA=()=>api('POST','/users',{username:$('au').value,password:$('ap').value,deptId:$('ad').value}).then(refresh);
+const lockA=id=>api('PATCH','/users/'+id+'/lock').then(refresh);
+const delA=id=>confirm('Xóa tài khoản này?')&&api('DELETE','/users/'+id).then(refresh);
+V.astaff=()=>{S.did=S.did||db.depts[0]?.id;return`<div class="card"><select onchange="S.did=+this.value;render()">${db.depts.map(d=>`<option value="${d.id}" ${d.id===S.did?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>${D()?staffCard(D()):''}`};
+V.backup=()=>`<div class="card"><h3>Sao lưu / khôi phục (dữ liệu các khoa)</h3><div class="row"><button class="pri" onclick="bk()">Tải bản sao lưu (.json)</button><input type="file" accept=".json" onchange="rs(this)"></div></div>
+<div class="card"><h3>Nhật ký toàn hệ thống</h3><table>${db.log.slice(0,30).map(l=>`<tr><td>${esc(l.t)}</td><td>${esc(l.u)}</td><td>${esc(l.d)}</td><td>${esc(l.a)}</td></tr>`).join('')}</table></div>`;
+function bk(){api('GET','/backup').then(j=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j)],{type:'application/json'}));a.download='sao_luu_'+iso(new Date())+'.json';a.click()})}
+function rs(i){const f=i.files[0];if(!f||!confirm('Khôi phục sẽ ghi đè dữ liệu các khoa trùng mã. Tiếp tục?'))return;f.text().then(t=>api('POST','/restore',JSON.parse(t)).then(refresh)).catch(()=>alert('File sao lưu không hợp lệ'))}
+</script></body></html>
