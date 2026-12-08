@@ -1,0 +1,11 @@
+services:
+  db: {image: postgres:16, environment: {POSTGRES_PASSWORD: pw, POSTGRES_DB: lich}, volumes: ["pgdata:/var/lib/postgresql/data"]}
+  app:
+    image: node:20
+    working_dir: /app
+    volumes: [".:/app"]
+    command: sh -c "npm install && node server.js"
+    environment: {DATABASE_URL: "postgres://postgres:pw@db:5432/lich", JWT_SECRET: doi-chuoi-bi-mat, ADMIN_PASSWORD: doi-mat-khau-admin}
+    ports: ["3000:3000"]
+    depends_on: [db]
+volumes: {pgdata: {}}
