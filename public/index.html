@@ -22,7 +22,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;bord
 .tl{overflow-x:auto}.tr{display:flex;align-items:center;height:34px;border-bottom:1px solid var(--line)}.tn{width:150px;flex:none;font-size:12px;white-space:nowrap;overflow:hidden}
 .tk{position:relative;flex:1;min-width:1500px;height:26px}.bl{position:absolute;top:2px;height:22px;border-radius:5px;color:#fff;font-size:11px;padding:3px 5px;overflow:hidden;white-space:nowrap;cursor:pointer}
 .gap{position:absolute;top:0;height:100%;background:#eef2f7}
-</style></head><body>
+.row label{display:flex;gap:6px;align-items:center}td[rowspan]{background:#fafcff;vertical-align:top}</style></head><body>
 <div id="login"><form class="box" onsubmit="login(event)"><h1>Lịch thủ thuật theo khoa</h1>
 <input id="u" placeholder="Tên đăng nhập" required><input id="p" type="password" placeholder="Mật khẩu" required>
 <button class="pri" style="width:100%">Đăng nhập</button><p id="err" class="dng" style="margin-top:8px"></p>
@@ -38,7 +38,11 @@ const api=async(m,u,b)=>{const r=await fetch('/api'+u,{method:m,headers:{'Conten
  const j=await r.json().catch(()=>({}));if(r.status===401&&S.token){alert(j.error);location.reload()}if(!r.ok){alert(j.error||'Lỗi máy chủ');throw 0}return j};
 const D=()=>db.depts.find(d=>d.id===S.did),log=a=>{ACT=a};
 function save(){const d=D();if(!d)return;const a=ACT;ACT='';api('PUT','/depts/'+d.id+'/data',{data:{shifts:d.shifts,procs:d.procs,staff:d.staff,patients:d.patients,sched:d.sched},action:a}).catch(()=>{})}
-async function loadAll(){db.depts=(await api('GET','/depts')).map(x=>({...x.data,id:x.id,code:x.code,name:x.name}));if(S.admin)db.users=await api('GET','/users');db.log=await api('GET','/audit')}
+const nz=t=>String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').trim();
+function resolveStaff(t,d=D()){if(!String(t||'').trim())return'';const k=nz(t),e=d.staff.find(x=>nz(x.name)===k);if(e)return e.name;const m=d.staff.filter(x=>nz(x.name).includes(k));return m.length===1?m[0].name:null}
+const MAIN={'Điện châm':5,'Thủy châm':10};
+function norm(d){d.procs.forEach(p=>{if(p.main===undefined){p.main=MAIN[p.name]||0;delete p.free}});d.patients.forEach(p=>{if(!p.procs)p.procs=[{proc:p.proc,staff:p.staff||'',assist:''}]});for(const k in d.sched)d.sched[k]=d.sched[k].filter(i=>i.step!==undefined);return d}
+async function loadAll(){db.depts=(await api('GET','/depts')).map(x=>norm({...x.data,id:x.id,code:x.code,name:x.name}));if(S.admin)db.users=await api('GET','/users');db.log=await api('GET','/audit')}
 async function login(e){e.preventDefault();const er=$('err');er.textContent='';
  try{const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('u').value.trim(),password:$('p').value})}),j=await r.json();
   if(!r.ok)return er.textContent=j.error||'Đăng nhập thất bại';
@@ -58,31 +62,43 @@ const items=()=>(D().sched[S.date]||[]),pts=()=>D().patients.filter(p=>p.date===
 function stats(){const it=items(),n=D().patients.filter(p=>p.date===S.date).length,mv=it.filter(i=>i.s!==i.req).length,cr=D().patients.filter(p=>p.date===S.date&&p.carry).length;
  return`<div class="stats">${[['Bệnh nhân',n],['Đã xếp',it.length],['Đổi giờ',mv],['Dời sang ngày mai',D().patients.filter(p=>p.date===nextDay(S.date)&&p.carry).length],['Nhân viên',D().staff.length],['Thủ thuật',D().procs.length]].map(([l,v])=>`<div class="st"><span>${l}</span><b>${v}</b></div>`).join('')}</div>`}
 // ===== thuật toán =====
-const busy=(its,n,a,b)=>its.some(i=>(i.staff===n&&i.s<b&&i.e0>a)||(i.assist===n&&i.as<b&&i.e>a));
-const load=(its,n)=>its.reduce((t,i)=>t+(i.staff===n?i.e0-i.s:0)+(i.assist===n?i.e-i.as:0),0);
-function tryAt(d,its,pr,s,sn,skip){its=its.filter(i=>i!==skip);
- if(!d.shifts.some(([a,b])=>s>=a&&s+pr.dur<=b))return null;
- if(pr.cap&&its.filter(i=>i.proc===pr.name&&i.s<s+pr.dur&&i.e>s).length>=pr.cap)return null;
- let e0=s+pr.dur,as=0,ass='';
- if(pr.free){const m=s+pr.dur-pr.free,a=d.staff.filter(x=>x.name!==sn&&!busy(its,x.name,m,s+pr.dur)).sort((x,y)=>load(its,x.name)-load(its,y.name))[0];if(a){e0=m;as=m;ass=a.name}}
- if(busy(its,sn,s,e0))return null;
- return{proc:pr.name,staff:sn,assist:ass,s,e0,e:s+pr.dur,as}}
-function place(d,its,p){const pr=d.procs.find(x=>x.name===p.proc);if(!pr)return null;
- const c=d.staff.filter(s=>s.procs.includes(p.proc)).sort((a,b)=>(b.name===p.staff)-(a.name===p.staff)||load(its,a.name)-load(its,b.name));
- for(let s=tm(p.time);s<=1110;s+=5)for(const x of c){const r=tryAt(d,its,pr,s,x.name);if(r)return{...r,pid:p.id,patient:p.name,req:tm(p.time)}}return null}
-function auto(){const d=D(),its=[];d.patients.filter(p=>p.date===S.date).sort((a,b)=>tm(a.time)-tm(b.time)).forEach(p=>{
-  const r=place(d,its,p);if(r){its.push(r);p.carry=false}else{p.date=nextDay(S.date);p.carry=true}});
+const ASSIST_MAX=3,ov=(i,a,b)=>i.s<b&&i.e>a;
+const busyMain=(its,n,a,b)=>its.some(i=>(i.staff===n&&i.s<b&&i.e0>a)||(i.assist===n&&i.s<b&&i.e>a));
+const conc=(its,n,a,b)=>{const A=its.filter(i=>i.assist===n&&ov(i,a,b));let m=0;for(let t=a;t<b;t+=5)m=Math.max(m,A.filter(i=>i.s<=t&&t<i.e).length);return m};
+const canAssist=(its,n,a,b)=>!its.some(i=>i.staff===n&&i.s<b&&i.e0>a)&&conc(its,n,a,b)<ASSIST_MAX;
+const load=(its,n)=>its.reduce((t,i)=>t+(i.staff===n?i.e0-i.s:0)+(i.assist===n?(i.e-i.s)*.4:0),0);
+function tryAt(d,its,pr,s,sn,skip,pa){its=its.filter(i=>i!==skip);const e=s+pr.dur,m=Math.min(pr.main||0,pr.dur);
+ if(!d.shifts.some(([a,b])=>s>=a&&e<=b))return null;
+ if(pr.cap&&its.filter(i=>i.proc===pr.name&&ov(i,s,e)).length>=pr.cap)return null;
+ if(busyMain(its,sn,s,m>0?s+m:e))return null;
+ let e0=e,ass='';
+ if(m>0){const c=d.staff.filter(x=>x.name!==sn&&canAssist(its,x.name,s,e)),k=x=>-(its.some(i=>i.assist===x.name&&ov(i,s,e))?1e3:0)+(x.title==='Bác sĩ'?500:0)+load(its,x.name),a=c.find(x=>x.name===pa)||c.sort((x,y)=>k(x)-k(y))[0];if(a){ass=a.name;e0=s+m}}
+ if(busyMain(its,sn,s,e0))return null;
+ return{proc:pr.name,staff:sn,assist:ass,s,e0,e,as:s,ae:e}}
+function place(d,its,pr,t0,pm,pa){const c=d.staff.filter(x=>x.procs.includes(pr.name)).sort((a,b)=>(b.name===pm)-(a.name===pm)||load(its,a.name)-load(its,b.name));
+ for(let s=t0;s+pr.dur<=1110;s+=5)for(const x of c){const r=tryAt(d,its,pr,s,x.name,null,pa);if(r)return r}return null}
+function auto(){const d=D(),its=[],nd=nextDay(S.date),f=fm(d.shifts[0][0]);
+ d.patients.filter(p=>p.date===S.date).sort((a,b)=>tm(a.time)-tm(b.time)).forEach(p=>{let t=tm(p.time),pl=t,k=0;
+  for(const x of p.procs){const pr=d.procs.find(q=>q.name===x.proc);if(!pr)break;const r=place(d,its,pr,t,x.staff,x.assist);if(!r)break;its.push({...r,pid:p.id,patient:p.name,req:pl,step:k});t=r.e;pl+=pr.dur;k++}
+  if(k<p.procs.length){const rest=p.procs.slice(k);if(!k){p.date=nd;p.carry=true;p.time=f}else{p.procs=p.procs.slice(0,k);d.patients.push({id:uid(),name:p.name,date:nd,time:f,carry:true,procs:rest})}}else p.carry=false});
  d.sched[S.date]=its;log('Sắp xếp tự động '+S.date);save();render()}
 // ===== trang khoa =====
 const V={};
 V.overview=()=>`<div class="card"><h3>Thao tác nhanh</h3><button class="pri" onclick="auto()">Sắp xếp tự động ngày ${S.date}</button></div>
 <div class="card"><h3>Nhật ký thay đổi</h3><table>${db.log.filter(l=>l.d===D().code).slice(0,10).map(l=>`<tr><td>${esc(l.t)}</td><td>${esc(l.u)}</td><td>${esc(l.a)}</td></tr>`).join('')||'<tr><td>Chưa có</td></tr>'}</table></div>`;
-V.patients=()=>{const d=D();return`<div class="card"><h3>Thêm bệnh nhân</h3><div class="row"><input id="pn" placeholder="Họ tên"><input id="pt" type="time" value="08:00">
-<select id="pp">${d.procs.map(p=>`<option>${esc(p.name)}</option>`).join('')}</select>
-<select id="ps"><option value="">Nhân viên: bất kỳ</option>${d.staff.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select>
-<button class="pri" onclick="addP()">Thêm</button><button onclick="auto()">Sắp xếp tự động</button></div></div>
-<div class="card"><table><tr><th>Họ tên</th><th>Giờ yêu cầu</th><th>Thủ thuật</th><th>Ưu tiên NV</th><th></th></tr>${pts().map(p=>`<tr><td>${esc(p.name)} ${p.carry?'<span class="tag mv">Dời từ hôm trước</span>':''}</td><td>${p.time}</td><td>${esc(p.proc)}</td><td>${esc(p.staff)}</td><td><button class="dng" onclick="delP(${p.id})">Xóa</button></td></tr>`).join('')}</table></div>`};
-function addP(){const n=$('pn').value.trim();if(!n)return alert('Nhập họ tên');D().patients.push({id:uid(),name:n,date:S.date,time:$('pt').value,proc:$('pp').value,staff:$('ps').value});log('Thêm BN '+n);save();render()}
+const pdur=p=>p.procs.reduce((t,x)=>t+(D().procs.find(q=>q.name===x.proc)?.dur||0),0);
+function togP(i){const n=D().procs[i].name,k=S.sel.findIndex(x=>x.proc===n);k<0?S.sel.push({proc:n,staff:'',assist:''}):S.sel.splice(k,1);drawSel()}
+function drawSel(){const d=D(),t0=tm($('pt').value||'00:00');let t=t0;$('pe').value=S.sel.length?fm(t0+pdur({procs:S.sel})):'';
+ $('sel').innerHTML=`<div class="row">${d.procs.map((p,i)=>{const k=S.sel.findIndex(x=>x.proc===p.name);return`<span class="tag ${k<0?'nx':'ok'}" style="cursor:pointer;padding:5px 10px" onclick="togP(${i})">${k<0?'':(k+1)+'. '}${esc(p.name)} · ${p.dur}p</span>`}).join('')}</div>`+S.sel.map((x,k)=>{const p=d.procs.find(q=>q.name===x.proc),a=t;t+=p.dur;
+  return`<div class="row"><b style="width:170px">${k+1}. ${esc(x.proc)}</b><span style="width:110px">${fm(a)}–${fm(t)}</span>NV chính <input list="m${k}" value="${esc(x.staff)}" placeholder="Tự động / gõ để tìm" onchange="S.sel[${k}].staff=this.value">${p.main>0?`NV phụ <input list="a${k}" value="${esc(x.assist)}" placeholder="Tự động / gõ để tìm" onchange="S.sel[${k}].assist=this.value">`:''}<datalist id="m${k}">${d.staff.filter(s=>s.procs.includes(x.proc)).map(s=>`<option value="${esc(s.name)}">`).join('')}</datalist><datalist id="a${k}">${d.staff.map(s=>`<option value="${esc(s.name)}">`).join('')}</datalist></div>`}).join('')}
+V.patients=()=>{const d=D();S.sel=[];setTimeout(drawSel,0);return`<div class="card"><h3>Thêm bệnh nhân (chọn một hoặc nhiều thủ thuật)</h3><div class="row"><input id="pn" placeholder="Họ tên"><label>Giờ bắt đầu <input id="pt" type="time" value="08:00" onchange="drawSel()"></label><label>Giờ kết thúc <input id="pe" readonly style="width:90px;background:#eef2f7"></label></div>
+<div id="sel"></div><div class="row"><button class="pri" onclick="addP()">Thêm bệnh nhân</button><button onclick="auto()">Sắp xếp tự động</button></div></div>
+<div class="card"><table><tr><th>Bệnh nhân</th><th>Thủ thuật</th><th>Giờ dự kiến</th><th>NV chính</th><th>NV phụ</th><th></th></tr>${pts().map(p=>{let t=tm(p.time);return p.procs.map((x,k)=>{const pr=d.procs.find(q=>q.name===x.proc),a=t;t+=pr?pr.dur:0;
+ return`<tr>${k?'':`<td rowspan="${p.procs.length}"><b>${esc(p.name)}</b>${p.carry?' <span class="tag mv">Dời từ hôm trước</span>':''}<br><small>${p.time}–${fm(tm(p.time)+pdur(p))}</small></td>`}<td>${esc(x.proc)}</td><td>${fm(a)}–${fm(t)}</td><td>${esc(x.staff)||'Tự động'}</td><td>${pr&&pr.main>0?esc(x.assist)||'Tự động':'-'}</td>${k?'':`<td rowspan="${p.procs.length}"><button class="dng" onclick="delP(${p.id})">Xóa</button></td>`}</tr>`}).join('')}).join('')}</table></div>`};
+function addP(){const d=D(),n=$('pn').value.trim();if(!n||!S.sel.length)return alert('Nhập họ tên và chọn ít nhất một thủ thuật');const procs=[];
+ for(const x of S.sel){const m=resolveStaff(x.staff,d),a=resolveStaff(x.assist,d);if(m===null||a===null)return alert('Không tìm thấy hoặc có nhiều nhân viên khớp "'+(m===null?x.staff:x.assist)+'". Gõ rõ hơn hoặc chọn trong danh sách.');
+  if(m&&!d.staff.find(s=>s.name===m).procs.includes(x.proc))return alert(m+' không có chuyên môn '+x.proc);procs.push({proc:x.proc,staff:m,assist:a})}
+ d.patients.push({id:uid(),name:n,date:S.date,time:$('pt').value,procs});log('Thêm BN '+n+' ('+procs.length+' thủ thuật)');save();render()}
 function delP(id){const d=D();d.patients=d.patients.filter(p=>p.id!==id);if(d.sched[S.date])d.sched[S.date]=d.sched[S.date].filter(i=>i.pid!==id);log('Xóa bệnh nhân');save();render()}
 const staffCardOld=d=>`<div class="card"><h3>Thêm nhân viên</h3><div class="row"><input id="sn" placeholder="Họ tên"><input id="st" placeholder="Chức danh">
 <select id="sp" multiple size="4">${d.procs.map(p=>`<option>${esc(p.name)}</option>`).join('')}</select><button class="pri" onclick="addS()">Thêm</button></div><small>Giữ Ctrl để chọn nhiều thủ thuật</small></div>
@@ -98,31 +114,37 @@ V.staff=()=>staffCard(D());
 function addS(){const n=$('sn').value.trim(),p=[...$('sp').selectedOptions].map(o=>o.value);if(!n||!p.length)return alert('Nhập tên và chọn thủ thuật');
  if(D().staff.some(s=>s.name.toLowerCase()===n.toLowerCase()))return alert('Tên nhân viên đã tồn tại');D().staff.push({id:uid(),name:n,title:$('st').value,procs:p});log('Thêm NV '+n);save();render()}
 function delS(id){if(!confirm('Xóa nhân viên này?'))return;D().staff=D().staff.filter(s=>s.id!==id);log('Xóa nhân viên');save();render()}
-V.procs=()=>`<div class="card"><h3>Thêm thủ thuật</h3><div class="row"><input id="xn" placeholder="Tên"><input id="xd" type="number" placeholder="Tổng phút"><input id="xf" type="number" placeholder="Phút chuyển cho BN khác (cần người phụ)"><input id="xc" type="number" placeholder="Số máy (nếu giới hạn)"><button class="pri" onclick="addX()">Thêm</button></div></div>
-<div class="card"><table><tr><th>Tên</th><th>Tổng phút</th><th>Người phụ</th><th>Số máy</th><th></th></tr>${D().procs.map((p,i)=>`<tr><td>${esc(p.name)}</td><td>${p.dur}</td><td>${p.free?'Có – '+p.free+' phút NV chính rảnh':'Không'}</td><td>${p.cap||'-'}</td><td><button class="dng" onclick="delX(${i})">Xóa</button></td></tr>`).join('')}</table></div>`;
+V.procs=()=>`<div class="card"><h3>Thêm thủ thuật</h3><div class="row"><input id="xn" placeholder="Tên"><input id="xd" type="number" placeholder="Tổng phút"><input id="xf" type="number" placeholder="Phút NV chính đứng (>0 = cần NV phụ)"><input id="xc" type="number" placeholder="Số máy (nếu giới hạn)"><button class="pri" onclick="addX()">Thêm</button></div><small>Thời gian dùng chung cho cả khoa. NV phụ đứng toàn thời gian, theo dõi tối đa 3 bệnh nhân cùng lúc.</small></div>
+<div class="card"><table><tr><th>Tên</th><th>Tổng phút</th><th>NV phụ</th><th>Số máy</th><th></th></tr>${D().procs.map((p,i)=>`<tr><td>${esc(p.name)}</td><td>${p.dur}</td><td>${p.main>0?'Cần – NV chính đứng '+p.main+' phút':'Không'}</td><td>${p.cap||'-'}</td><td><button onclick="editX(${i})">Sửa</button> <button class="dng" onclick="delX(${i})">Xóa</button></td></tr>`).join('')}</table></div>`;
 function addX(){const n=$('xn').value.trim(),dur=+$('xd').value;if(!n||dur<=0||D().procs.some(p=>p.name===n))return alert('Tên trống/trùng hoặc thời gian không hợp lệ');
- D().procs.push({name:n,dur,free:+$('xf').value||0,cap:+$('xc').value||0});log('Thêm thủ thuật '+n);save();render()}
+ D().procs.push({name:n,dur,main:+$('xf').value||0,cap:+$('xc').value||0});log('Thêm thủ thuật '+n);save();render()}
+function editX(i){const p=D().procs[i],a=+prompt('Tổng phút:',p.dur),b=+prompt('Phút NV chính đứng (0 = không cần NV phụ):',p.main||0);if(a>0&&b>=0&&b<=a){p.dur=a;p.main=b;log('Sửa thủ thuật '+p.name);save();render()}}
 function delX(i){if(confirm('Xóa thủ thuật?')){D().procs.splice(i,1);save();render()}}
-V.sched=()=>{const d=D(),its=items(),W=1110-450,pc=m=>(m-450)/W*100;
+V.sched=()=>{const d=D(),its=items(),W=660,pc=m=>(m-450)/W*100;
  const gaps=[[450,d.shifts[0][0]],...d.shifts.slice(1).map((s,i)=>[d.shifts[i][1],s[0]]),[d.shifts.at(-1)[1],1110]].filter(g=>g[1]>g[0]).map(g=>`<div class="gap" style="left:${pc(g[0])}%;width:${pc(g[1])-pc(g[0])}%"></div>`).join('');
  const hdr=[8,10,12,14,16,18].map(h=>`<span style="position:absolute;left:${pc(h*60)}%;font-size:11px;color:#6b7c8f">${h}h</span>`).join('');
- const rows=d.staff.map(s=>{const b=its.map((i,k)=>(i.staff===s.name?`<div class="bl" title="${esc(i.patient)} · ${esc(i.proc)}" onclick="edit(${k})" style="left:${pc(i.s)}%;width:${pc(i.e0)-pc(i.s)}%;background:var(${i.s===i.req?'--ok':'--mv'})">${esc(i.patient)}</div>`:'')+(i.assist===s.name?`<div class="bl" title="Phụ: ${esc(i.patient)}" style="left:${pc(i.as)}%;width:${pc(i.e)-pc(i.as)}%;background:var(--ast)">phụ</div>`:'')).join('');
-  return`<div class="tr"><div class="tn">${esc(s.name)}</div><div class="tk">${gaps}${b}</div></div>`}).join('');
+ const bk=(l,a,b,c,o,t)=>`<div class="bl" title="${esc(t)}" style="left:${pc(a)}%;width:${pc(b)-pc(a)}%;background:var(${c});opacity:${o}">${esc(l)}</div>`;
+ const rows=d.staff.map(s=>{const b=its.map((i,k)=>(i.staff===s.name?(i.e0<i.e?bk('',i.s,i.e,'--ok',.25,i.patient):'')+`<div class="bl" title="${esc(i.patient)} · ${esc(i.proc)}" onclick="edit(${k})" style="left:${pc(i.s)}%;width:${pc(i.e0)-pc(i.s)}%;background:var(${i.s===i.req?'--ok':'--mv'})">${esc(i.patient)}</div>`:'')+(i.assist===s.name?bk('phụ '+i.patient,i.s,i.e,'--ast',.7,'Phụ: '+i.patient+' · '+i.proc):'')).join('');return`<div class="tr"><div class="tn">${esc(s.name)}</div><div class="tk">${gaps}${b}</div></div>`}).join('');
+ const g={};its.forEach((i,k)=>(g[i.pid]=g[i.pid]||[]).push([i,k]));const G=Object.values(g).map(a=>a.sort((x,y)=>x[0].step-y[0].step)).sort((a,b)=>a[0][0].s-b[0][0].s);
  return`<div class="card"><div class="row"><button class="pri" onclick="auto()">Sắp xếp tự động</button><button onclick="demo()">Nạp bệnh nhân mẫu</button><span><span class="tag ok">đúng giờ</span> <span class="tag mv">đổi giờ</span> <span class="tag" style="background:var(--ast)">người phụ</span></span></div>
  <div class="tl"><div class="tr"><div class="tn"></div><div class="tk">${hdr}</div></div>${rows}</div></div>
- <div class="card"><table><tr><th>Giờ</th><th>Yêu cầu</th><th>Bệnh nhân</th><th>Thủ thuật</th><th>NV chính</th><th>Người phụ</th><th>Trạng thái</th><th></th></tr>${[...its].map((i,k)=>[i,k]).sort((a,b)=>a[0].s-b[0].s).map(([i,k])=>`<tr><td>${fm(i.s)}–${fm(i.e)}</td><td>${fm(i.req)}</td><td>${esc(i.patient)}</td><td>${esc(i.proc)}</td><td>${esc(i.staff)}</td><td>${esc(i.assist)||'-'}</td><td>${i.s===i.req?'<span class="tag ok">Đúng giờ</span>':'<span class="tag mv">Đề xuất '+fm(i.s)+'</span>'}</td><td><button onclick="edit(${k})">Sửa</button></td></tr>`).join('')}</table>
+ <div class="card"><table><tr><th>Bệnh nhân</th><th>Thủ thuật</th><th>Giờ thực hiện</th><th>NV chính</th><th>NV phụ</th><th>Trạng thái</th><th></th></tr>${G.map(a=>a.map(([i,k],j)=>`<tr>${j?'':`<td rowspan="${a.length}"><b>${esc(i.patient)}</b><br><small>${fm(a[0][0].s)}–${fm(a.at(-1)[0].e)}</small></td>`}<td>${esc(i.proc)}</td><td>${fm(i.s)}–${fm(i.e)}</td><td>${esc(i.staff)}${i.e0<i.e?` <small>(đứng ${i.e0-i.s}p)</small>`:''}</td><td>${esc(i.assist)||'-'}</td><td>${i.s===i.req?'<span class="tag ok">Đúng giờ</span>':'<span class="tag mv">Đề xuất '+fm(i.s)+'</span>'}</td><td><button onclick="edit(${k})">Sửa</button></td></tr>`).join('')).join('')}</table>
  ${!its.length?'<p style="margin-top:8px">'+(pts().length?'Chưa xếp lịch cho ngày này — bấm "Sắp xếp tự động".':'Chưa có bệnh nhân ngày này — thêm ở mục Bệnh nhân hoặc bấm "Nạp bệnh nhân mẫu".')+'</p>':''}</div>`};
-function demo(){const d=D();if(!d.procs.length)return alert('Khoa chưa có thủ thuật');for(let i=1;i<=18;i++)d.patients.push({id:uid(),name:'BN mẫu '+i,date:S.date,time:fm(450+(i*7%9)*15),proc:d.procs[i%d.procs.length].name,staff:''});log('Nạp bệnh nhân mẫu');auto()}
-function edit(k){const d=D(),its=items(),i=its[k],t=prompt('Giờ bắt đầu mới (HH:MM):',fm(i.s));if(!t)return;
- const n=prompt('Nhân viên:',i.staff);if(!n)return;const st=d.staff.find(s=>s.name===n),pr=d.procs.find(p=>p.name===i.proc);
- if(!st||!st.procs.includes(i.proc))return alert('Nhân viên không có chuyên môn thủ thuật này');
- const r=tryAt(d,its,pr,tm(t),n,i);if(!r)return alert('Không hợp lệ: trùng lịch, ngoài ca làm hoặc hết máy');
+function demo(){const d=D(),n=d.procs.length;if(!n)return alert('Khoa chưa có thủ thuật');for(let i=1;i<=18;i++){const pl=[];for(let j=0;j<1+i%3;j++){const q=d.procs[(i*2+j*3)%n].name;if(!pl.some(x=>x.proc===q))pl.push({proc:q,staff:'',assist:''})}d.patients.push({id:uid(),name:'BN mẫu '+i,date:S.date,time:fm(450+(i*7%9)*15),procs:pl})}log('Nạp bệnh nhân mẫu');auto()}
+function edit(k){const d=D(),its=items(),i=its[k],t=prompt('Giờ bắt đầu mới (HH:MM):',fm(i.s));if(!t)return;if(!/^\d{1,2}:\d{2}$/.test(t))return alert('Giờ không hợp lệ');
+ const n0=prompt('NV chính (gõ tên hoặc một phần tên):',i.staff);if(!n0)return;const n=resolveStaff(n0,d),st=d.staff.find(x=>x.name===n),pr=d.procs.find(x=>x.name===i.proc);
+ if(!st||!st.procs.includes(i.proc))return alert('Không tìm thấy nhân viên có chuyên môn thủ thuật này');
+ const r=tryAt(d,its,pr,tm(t),n,i,i.assist);if(!r)return alert('Không hợp lệ: trùng lịch, ngoài ca làm, hết máy hoặc thiếu NV phụ');
+ if(its.some(j=>j!==i&&j.pid===i.pid&&j.s<r.e&&j.e>r.s))return alert('Bệnh nhân đang làm thủ thuật khác trong khung giờ này');
  its[k]={...i,...r};log(`Sửa lịch ${i.patient}: ${fm(i.s)}→${t}, ${i.staff}→${n}`);save();render()}
 V.report=()=>{const d=D();return`<div class="card"><h3>Bộ lọc</h3><div class="row"><select id="fp"><option value="">Tất cả thủ thuật</option>${d.procs.map(p=>`<option>${esc(p.name)}</option>`).join('')}</select>
 <select id="fs"><option value="">Tất cả nhân viên</option>${d.staff.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select><button class="pri" onclick="xl()">Xuất Excel (mỗi thủ thuật 1 sheet)</button></div></div>`};
 function xl(){const f=$('fp').value,g=$('fs').value,its=items().filter(i=>(!f||i.proc===f)&&(!g||i.staff===g||i.assist===g));if(!its.length)return alert('Không có dữ liệu');
  const wb=XLSX.utils.book_new(),by={};its.forEach(i=>(by[i.proc]=by[i.proc]||[]).push(i));
  Object.entries(by).forEach(([p,a])=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([[D().name+' – '+p+' – '+S.date],['Giờ','Bệnh nhân','NV chính','Người phụ','Ghi chú'],...a.sort((x,y)=>x.s-y.s).map(i=>[fm(i.s)+'-'+fm(i.e),i.patient,i.staff,i.assist,i.s===i.req?'':'Đổi giờ (yêu cầu '+fm(i.req)+')'])]),p.replace(/[:\\\/?*\[\]]/g,'').slice(0,31)));
+ const pb={};its.forEach(i=>(pb[i.pid]=pb[i.pid]||[]).push(i));const rw=[[D().name+' – theo bệnh nhân – '+S.date],['Bệnh nhân','Thủ thuật','Giờ','NV chính','NV phụ']],mg=[];
+ Object.values(pb).sort((a,b)=>a[0].s-b[0].s).forEach(a=>{a.sort((x,y)=>x.step-y.step);mg.push({s:{r:rw.length,c:0},e:{r:rw.length+a.length-1,c:0}});a.forEach((i,k)=>rw.push([k?'':i.patient,i.proc,fm(i.s)+'-'+fm(i.e),i.staff,i.assist]))});
+ const wp=XLSX.utils.aoa_to_sheet(rw);wp['!merges']=mg;wp['!cols']=[{wch:22},{wch:20},{wch:14},{wch:22},{wch:22}];XLSX.utils.book_append_sheet(wb,wp,'Theo bệnh nhân');
  XLSX.writeFile(wb,`${D().code}_${S.date}.xlsx`);log('Xuất Excel')}
 // ===== quản trị (gọi API) =====
 const refresh=async()=>{await loadAll();render()};
